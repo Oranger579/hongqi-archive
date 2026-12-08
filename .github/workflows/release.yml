@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, for example v0.2.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            binary: target/release/redflag.exe
+          - os: ubuntu-latest
+            platform: linux
+            binary: target/release/redflag
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Select source for tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git switch --detach "refs/tags/$RELEASE_TAG"
+          fi
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --release --locked
+      - name: Package binary and checksum
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          BINARY: ${{ matrix.binary }}
+        run: |
+          set -euo pipefail
+          built=$("./$BINARY" --version | tr -d '\r')
+          [[ "$built" == "redflag ${RELEASE_TAG#v}" ]]
+          python scripts/package_release.py --tag "$RELEASE_TAG" \
+            --platform "$PLATFORM" --binary "$BINARY" --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hongqi-archive-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hongqi-archive-*
+          path: dist
+          merge-multiple: true
+      - name: Publish binary assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          windows="hongqi-archive-$RELEASE_TAG-windows-x64.zip"
+          linux="hongqi-archive-$RELEASE_TAG-linux-x64.tar.gz"
+          files=("dist/$windows" "dist/$windows.sha256" "dist/$linux" "dist/$linux.sha256")
+          for file in "${files[@]}"; do test -s "$file"; done
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+              --title "hongqi-archive $RELEASE_TAG" --generate-notes "${files[@]}"
+          else
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          fi

@@ -1,0 +1,9 @@
+/target/
+/dist/
+/redflag.sqlite3
+/redflag.sqlite3-*
+/redflag.exe
+/scans/
+/__pycache__/
+*.pyc
+*.part

@@ -1,0 +1,26 @@
+[package]
+name = "redflag"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Oranger579/hongqi-archive"
+homepage = "https://github.com/Oranger579/hongqi-archive"
+description = "离线检索和阅读《红旗》（1958–1976 年）"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
+ctrlc = { version = "3.4", features = ["termination"] }
+httpdate = "1"
+ratatui = "0.29"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+rmcp = { version = "3", default-features = false, features = ["server", "transport-io", "schemars"] }
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+tokio = { version = "1", features = ["rt", "sync", "macros"] }
+uuid = { version = "1", features = ["v4"] }
