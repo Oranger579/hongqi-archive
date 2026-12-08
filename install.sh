@@ -3,6 +3,9 @@ set -euo pipefail
 
 repo=${HONGQI_ARCHIVE_REPO:-Oranger579/hongqi-archive}
 version=latest
+data_version=${HONGQI_ARCHIVE_DATA_VERSION:-}
+default_data_tag='v0.2.0'
+tag_pattern='v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?'
 install_dir=$HOME/.local/share/hongqi-archive
 local_dir=
 with_scans=0
@@ -13,11 +16,12 @@ die() { printf 'hongqi-archive: %s\n' "$*" >&2; exit 1; }
 
 while (($#)); do
     case $1 in
-        --repo|--version|--dir|--local-dir)
+        --repo|--version|--data-version|--dir|--local-dir)
             (($# >= 2)) && [[ -n $2 ]] || die "missing value for $1"
             case $1 in
                 --repo) repo=$2 ;;
                 --version) version=$2 ;;
+                --data-version) data_version=$2 ;;
                 --dir) install_dir=$2 ;;
                 --local-dir) local_dir=$2 ;;
             esac
@@ -26,7 +30,7 @@ while (($#)); do
         --skip-mcp-config) skip_config=1; shift ;;
         --no-self-test) no_self_test=1; shift ;;
         -h|--help)
-            echo 'Usage: bash install.sh [--repo OWNER/REPO] [--version TAG|latest] [--dir PATH]'
+            echo 'Usage: bash install.sh [--repo OWNER/REPO] [--version TAG|latest] [--data-version TAG] [--dir PATH]'
             echo '       [--local-dir PATH] [--with-scans] [--skip-mcp-config] [--no-self-test]'
             exit 0 ;;
         *) die "unknown option: $1" ;;
@@ -44,14 +48,68 @@ if ! command -v unzip >/dev/null && ! command -v python3 >/dev/null; then
 fi
 
 fetch() {
+    local target=$2 part=$2.part
+    local -a downloader
     if command -v curl >/dev/null; then
-        curl --fail --silent --show-error --location --retry 2 --proto '=https' --proto-redir '=https' \
-            --user-agent hongqi-archive-installer --output "$2" "$1"
+        downloader=(curl --fail --silent --show-error --location --retry 2 --retry-delay 2
+            --proto '=https' --proto-redir '=https' --user-agent hongqi-archive-installer --output "$part")
     elif command -v wget >/dev/null; then
-        wget --quiet --https-only --user-agent=hongqi-archive-installer -O "$2" "$1"
+        downloader=(wget --quiet --https-only --tries=3 --waitretry=2 --user-agent=hongqi-archive-installer -O "$part")
     else
         die 'Install curl or wget, or use --local-dir.'
     fi
+    if "${downloader[@]}" "$1" && mv -fT -- "$part" "$target"; then
+        return 0
+    fi
+    rm -f -- "$part"
+    return 1
+}
+
+latest_web_tag() {
+    local url="https://github.com/$repo/releases/latest" location headers
+    if command -v curl >/dev/null; then
+        location=$(curl --fail --silent --show-error --head --max-time 15 --proto '=https' \
+            --user-agent hongqi-archive-installer --output /dev/null --write-out '%{redirect_url}' "$url") || return 1
+    elif command -v wget >/dev/null; then
+        # wget exits nonzero at the first redirect when following redirects is disabled.
+        headers=$(wget --spider --server-response --max-redirect=0 --timeout=15 --tries=1 \
+            --https-only --user-agent=hongqi-archive-installer "$url" 2>&1) || :
+        location=$(awk '
+            $1 ~ /^HTTP\// { redirect = ($2 ~ /^(301|302|303|307|308)$/) }
+            redirect && tolower($1) == "location:" { sub(/\r$/, "", $2); print $2; exit }
+        ' <<< "$headers")
+        if [[ $location == /* && $location != //* ]]; then location="https://github.com$location"; fi
+    else
+        return 1
+    fi
+    [[ $location =~ ^https://github\.com/[^/]+/[^/]+/releases/tag/($tag_pattern)$ ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+latest_api_tag() {
+    local json=$stage/latest.json tag
+    fetch "https://api.github.com/repos/$repo/releases/latest" "$json" || return 1
+    if command -v python3 >/dev/null; then
+        tag=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])' < "$json") || return 1
+    else
+        tag=$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$json" | sed -n '1p')
+    fi
+    [[ $tag =~ ^$tag_pattern$ ]] || return 1
+    printf '%s\n' "$tag"
+}
+
+latest_local_tag() {
+    local prefix=$1 suffix=$2 file tag
+    local -a options=()
+    for file in "$local_dir/$prefix"*"$suffix"; do
+        [[ -f $file ]] || continue
+        tag=${file##*/}
+        tag=${tag#"$prefix"}
+        tag=${tag%"$suffix"}
+        [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && options+=("$tag")
+    done
+    ((${#options[@]})) || return 1
+    printf '%s\n' "${options[@]}" | LC_ALL=C sort -V | tail -n 1
 }
 
 if [[ -n $local_dir ]]; then
@@ -92,34 +150,38 @@ mkdir -p -- "$stage/download" "$stage/payload/scans" "$stage/backup"
 
 if [[ $version == latest ]]; then
     if [[ -n $local_dir ]]; then
-        options=()
-        for file in "$local_dir"/hongqi-archive-db-*.zip; do
-            if [[ ${file##*/} =~ ^hongqi-archive-db-(v[0-9]+\.[0-9]+\.[0-9]+)\.zip$ ]]; then
-                tag=${BASH_REMATCH[1]}
-                [[ -f $local_dir/hongqi-archive-$tag-linux-x64.tar.gz ]] && options+=("$tag")
-            fi
-        done
-        ((${#options[@]})) || die 'No local stable release set found. Pass --version with its exact tag.'
-        version=$(printf '%s\n' "${options[@]}" | sort -V | tail -n 1)
+        version=$(latest_local_tag 'hongqi-archive-' '-linux-x64.tar.gz') ||
+            die 'No local stable Linux program package found. Pass --version with its exact tag.'
     else
-        fetch "https://api.github.com/repos/$repo/releases/latest" "$stage/latest.json"
-        if command -v python3 >/dev/null; then
-            version=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])' < "$stage/latest.json")
-        else
-            version=$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$stage/latest.json" | sed -n '1p')
-        fi
+        version=$(latest_web_tag) || version=$(latest_api_tag) ||
+            die 'Could not resolve latest via GitHub web redirect or REST API. Pass --version <TAG> or use --local-dir.'
     fi
 fi
-[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || die "invalid release tag: $version"
+[[ $version =~ ^$tag_pattern$ ]] || die "invalid release tag: $version"
+if [[ -z $data_version ]]; then
+    if [[ -z $local_dir ]]; then
+        data_version=$default_data_tag
+    elif [[ -f $local_dir/hongqi-archive-db-$version.zip ]]; then
+        data_version=$version
+    elif [[ -f $local_dir/hongqi-archive-db-$default_data_tag.zip ]]; then
+        data_version=$default_data_tag
+    else
+        data_version=$(latest_local_tag 'hongqi-archive-db-' '.zip') ||
+            die 'No local database ZIP found. Supply a database package and its checksum, or pass --data-version with its exact tag.'
+    fi
+fi
+[[ $data_version =~ ^$tag_pattern$ ]] || die "invalid data release tag: $data_version"
 
 verified_asset() {
-    local name=$1 asset line expected actual
+    local name=$1 tag=$2 asset line expected actual
     if [[ -n $local_dir ]]; then
         asset="$local_dir/$name"
     else
         asset="$stage/download/$name"
-        fetch "https://github.com/$repo/releases/download/$version/$name" "$asset"
-        fetch "https://github.com/$repo/releases/download/$version/$name.sha256" "$asset.sha256"
+        fetch "https://github.com/$repo/releases/download/$tag/$name" "$asset" ||
+            die "could not download $name; check --version and --data-version or use --local-dir"
+        fetch "https://github.com/$repo/releases/download/$tag/$name.sha256" "$asset.sha256" ||
+            die "could not download $name.sha256; check --version and --data-version or use --local-dir"
     fi
     [[ -f $asset && -f $asset.sha256 ]] || die "missing asset or SHA-256 sidecar: $name"
     line=$(cat -- "$asset.sha256")
@@ -181,15 +243,15 @@ PY
     ((count > 0)) || die "required files missing from $archive"
 }
 
-program=$(verified_asset "hongqi-archive-$version-linux-x64.tar.gz")
-database=$(verified_asset "hongqi-archive-db-$version.zip")
+program=$(verified_asset "hongqi-archive-$version-linux-x64.tar.gz" "$version")
+database=$(verified_asset "hongqi-archive-db-$data_version.zip" "$data_version")
 tar -xOzf "$program" --occurrence=1 -- redflag > "$stage/payload/redflag"
 [[ -s $stage/payload/redflag ]] || die 'Release is missing the redflag executable'
 chmod 755 "$stage/payload/redflag"
 unpack_zip "$database" redflag.sqlite3
 files=(redflag redflag.sqlite3)
 if ((with_scans)); then
-    scans=$(verified_asset "hongqi-archive-scans-$version.zip")
+    scans=$(verified_asset "hongqi-archive-scans-$data_version.zip" "$data_version")
     unpack_zip "$scans" ''
     for file in "$stage/payload/scans/"*.pdf; do files+=("scans/${file##*/}"); done
 fi

@@ -72,6 +72,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: hongqi-archive-*
@@ -84,13 +87,60 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'
+          [[ "$RELEASE_TAG" =~ $tag_pattern ]]
+          source_ref=HEAD
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            source_ref="refs/tags/$RELEASE_TAG"
+          fi
+          data_tag=$(git show "$source_ref:data-manifest.json" | jq -er '.data_tag | select(type == "string")')
+          [[ "$data_tag" =~ $tag_pattern ]]
           windows="hongqi-archive-$RELEASE_TAG-windows-x64.zip"
           linux="hongqi-archive-$RELEASE_TAG-linux-x64.tar.gz"
           files=("dist/$windows" "dist/$windows.sha256" "dist/$linux" "dist/$linux.sha256")
           for file in "${files[@]}"; do test -s "$file"; done
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
-              --title "hongqi-archive $RELEASE_TAG" --generate-notes "${files[@]}"
-          else
+
+          if [[ "$RELEASE_TAG" == "$data_tag" ]]; then
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+            else
+              gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+                --title "hongqi-archive $RELEASE_TAG" --generate-notes "${files[@]}"
+            fi
+            exit 0
+          fi
+
+          if ! gh release view "$data_tag" --json isDraft,assets |
+            jq -e --arg tag "$data_tag" '
+              ["hongqi-archive-db-\($tag).zip", "hongqi-archive-scans-\($tag).zip"] as $archives
+              | (.assets | map(.name)) as $names
+              | (.isDraft == false) and all($archives[];
+                  . as $name | ($names | index($name) != null and index($name + ".sha256") != null))
+            ' >/dev/null; then
+            echo "Data release $data_tag must be published with both ZIP archives and their SHA-256 sidecars." >&2
+            exit 1
+          fi
+
+          raw="https://raw.githubusercontent.com/$GH_REPO/$RELEASE_TAG"
+          notes=$(mktemp)
+          {
+            printf 'Program release: %s\n\nReuses the database and optional scans from data release [%s](https://github.com/%s/releases/tag/%s).\n\n' \
+              "$RELEASE_TAG" "$data_tag" "$GH_REPO" "$data_tag"
+            printf '### Windows\n\n```powershell\n'
+            printf '& ([scriptblock]::Create((irm %s/install.ps1))) -Version %s -DataVersion %s\n' \
+              "$raw" "$RELEASE_TAG" "$data_tag"
+            printf '```\n\n### Linux\n\n```bash\n'
+            printf 'curl -fsSL %s/install.sh | bash -s -- --version %s --data-version %s\n' \
+              "$raw" "$RELEASE_TAG" "$data_tag"
+            printf '```\n'
+          } > "$notes"
+
+          if existing_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+            if [[ "$existing_draft" == true ]]; then
+              gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file "$notes"
+            fi
+          else
+            gh release create "$RELEASE_TAG" --latest --target "$GITHUB_SHA" \
+              --title "hongqi-archive $RELEASE_TAG" --notes-file "$notes" --generate-notes "${files[@]}"
           fi

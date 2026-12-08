@@ -6,38 +6,82 @@ param(
     [string]$LocalReleaseDir,
     [switch]$WithScans,
     [switch]$SkipMcpConfig,
-    [switch]$NoSelfTest
+    [switch]$NoSelfTest,
+    [ValidateNotNullOrEmpty()]
+    [string]$DataVersion = $env:HONGQI_ARCHIVE_DATA_VERSION
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 if (-not $Repo) { $Repo = 'Oranger579/hongqi-archive' }
 $tagPattern = 'v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.-]+)?'
+$defaultDataTag = 'v0.2.0'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $nl = [Environment]::NewLine
 
-function Get-ReleaseTag {
-    if ($Version -ne 'latest') {
-        $tag = $Version
-    } elseif ($LocalReleaseDir) {
-        $candidates = foreach ($asset in Get-ChildItem -LiteralPath $LocalReleaseDir -File -Filter 'hongqi-archive-db-*.zip') {
-            if ($asset.Name -cmatch '^hongqi-archive-db-(v([0-9]+\.[0-9]+\.[0-9]+))\.zip$') {
-                $candidate = $Matches[1]
-                $number = [version]$Matches[2]
-                if (Test-Path -LiteralPath (Join-Path $LocalReleaseDir "hongqi-archive-$candidate-windows-x64.zip") -PathType Leaf) {
-                    [pscustomobject]@{ Tag = $candidate; Number = $number }
-                }
+function Get-LatestLocalTag([string]$Prefix, [string]$Suffix) {
+    $pattern = '^' + [regex]::Escape($Prefix) + '(v([0-9]+)\.([0-9]+)\.([0-9]+))' + [regex]::Escape($Suffix) + '\z'
+    $candidates = foreach ($asset in Get-ChildItem -LiteralPath $LocalReleaseDir -File -Filter "$Prefix*$Suffix") {
+        if ($asset.Name -cmatch $pattern) {
+            [pscustomobject]@{
+                Tag = $Matches[1]
+                Major = [bigint]::Parse($Matches[2])
+                Minor = [bigint]::Parse($Matches[3])
+                Patch = [bigint]::Parse($Matches[4])
             }
         }
-        $latest = $candidates | Sort-Object Number -Descending | Select-Object -First 1
-        if (-not $latest) { throw 'No local stable release set found. Pass -Version with its exact tag.' }
-        $tag = $latest.Tag
-    } else {
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UserAgent 'hongqi-archive-installer'
-        $tag = $release.tag_name
     }
-    if ($tag -cnotmatch "^$tagPattern$") { throw "Invalid release tag: $tag" }
-    return $tag
+    $latest = $candidates | Sort-Object Major, Minor, Patch -Descending | Select-Object -First 1
+    if ($latest) { return $latest.Tag }
+}
+
+function Get-LatestOnlineTag {
+    $url = [uri]"https://github.com/$Repo/releases/latest"
+    $response = $null
+    try {
+        $request = [Net.HttpWebRequest][Net.WebRequest]::Create($url)
+        $request.AllowAutoRedirect = $false
+        $request.UserAgent = 'hongqi-archive-installer'
+        $request.Timeout = 15000
+        $response = $request.GetResponse()
+        $location = $response.Headers['Location']
+        $target = $null
+        if ([int]$response.StatusCode -in @(301, 302, 303, 307, 308) -and $location -and
+            [uri]::TryCreate($url, $location, [ref]$target) -and $target.Scheme -eq 'https' -and
+            $target.Host -eq 'github.com' -and $target.AbsoluteUri -cmatch "/releases/tag/($tagPattern)\z") {
+            Write-Verbose "Resolved latest via GitHub web redirect: $($target.AbsoluteUri)"
+            return $Matches[1]
+        }
+    } catch [Net.WebException] {
+        if ($_.Exception.Response) { $_.Exception.Response.Dispose() }
+        Write-Verbose "GitHub web request failed: $($_.Exception.Message)"
+    } finally {
+        if ($response) { $response.Dispose() }
+    }
+
+    Write-Verbose 'GitHub web redirect did not return a release tag; trying the REST API.'
+    try {
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UserAgent 'hongqi-archive-installer' -TimeoutSec 15
+        if ($release.tag_name -cmatch "^$tagPattern\z") { return $release.tag_name }
+        $reason = 'REST API returned an invalid release tag.'
+    } catch {
+        $reason = $_.Exception.Message
+    }
+    throw "Could not resolve latest via GitHub web redirect or REST API: $reason Pass -Version <TAG> or use -LocalReleaseDir."
+}
+
+function Get-DataTag([string]$Tag) {
+    if ($DataVersion) { return $DataVersion }
+    if ($LocalReleaseDir) {
+        foreach ($candidate in @($Tag, $defaultDataTag)) {
+            $asset = Join-Path $LocalReleaseDir "hongqi-archive-db-$candidate.zip"
+            if (Test-Path -LiteralPath $asset -PathType Leaf) { return $candidate }
+        }
+        $latest = Get-LatestLocalTag 'hongqi-archive-db-' '.zip'
+        if ($latest) { return $latest }
+        throw 'No local database ZIP found. Supply a database package and its checksum, or pass -DataVersion with its exact tag.'
+    }
+    return $defaultDataTag
 }
 
 function Get-VerifiedAsset([string]$Name, [string]$Tag, [string]$DownloadDir) {
@@ -49,13 +93,29 @@ function Get-VerifiedAsset([string]$Name, [string]$Tag, [string]$DownloadDir) {
         try {
             $ProgressPreference = 'SilentlyContinue'
             foreach ($file in @($Name, "$Name.sha256")) {
+                $target = Join-Path $DownloadDir $file
+                $part = "$target.part"
                 $options = @{
                     Uri = "https://github.com/$Repo/releases/download/$Tag/$file"
                     UserAgent = 'hongqi-archive-installer'
-                    OutFile = Join-Path $DownloadDir $file
+                    OutFile = $part
                     UseBasicParsing = $true
                 }
-                Invoke-WebRequest @options
+                for ($attempt = 1; $attempt -le 3; $attempt++) {
+                    try {
+                        Invoke-WebRequest @options
+                        [IO.File]::Move($part, $target)
+                        break
+                    } catch {
+                        if ($attempt -eq 3) {
+                            throw "Could not download $file after 3 attempts: $($_.Exception.Message) Check -Version and -DataVersion or use -LocalReleaseDir."
+                        }
+                        Write-Warning "Download attempt $attempt failed for $file; retrying."
+                    } finally {
+                        [IO.File]::Delete($part)
+                    }
+                    Start-Sleep -Seconds @(2, 5)[$attempt - 1]
+                }
             }
         } finally {
             $ProgressPreference = $previousProgress
@@ -296,7 +356,18 @@ if ($LocalReleaseDir) {
 } elseif ($PSVersionTable.PSEdition -eq 'Desktop') {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 }
-$tag = Get-ReleaseTag
+$tag = $Version
+if ($tag -eq 'latest') {
+    if ($LocalReleaseDir) {
+        $tag = Get-LatestLocalTag 'hongqi-archive-' '-windows-x64.zip'
+        if (-not $tag) { throw 'No local stable Windows program package found. Pass -Version with its exact tag.' }
+    } else {
+        $tag = Get-LatestOnlineTag
+    }
+}
+if ($tag -cnotmatch "^$tagPattern\z") { throw "Invalid release tag: $tag" }
+$dataTag = Get-DataTag $tag
+if ($dataTag -cnotmatch "^$tagPattern\z") { throw "Invalid data release tag: $dataTag" }
 $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
 $InstallDir = $InstallDir.TrimEnd('\', '/')
 $parent = [IO.Path]::GetDirectoryName($InstallDir)
@@ -313,12 +384,12 @@ try {
     $backupDir = Join-Path $stage 'backup'
     foreach ($dir in @($download, $payload, $backupDir)) { $null = [IO.Directory]::CreateDirectory($dir) }
     $program = Get-VerifiedAsset "hongqi-archive-$tag-windows-x64.zip" $tag $download
-    $database = Get-VerifiedAsset "hongqi-archive-db-$tag.zip" $tag $download
+    $database = Get-VerifiedAsset "hongqi-archive-db-$dataTag.zip" $dataTag $download
     Expand-ReleaseZip $program $payload 'redflag.exe'
     Expand-ReleaseZip $database $payload 'redflag.sqlite3'
     $files = @('redflag.exe', 'redflag.sqlite3')
     if ($WithScans) {
-        $scansZip = Get-VerifiedAsset "hongqi-archive-scans-$tag.zip" $tag $download
+        $scansZip = Get-VerifiedAsset "hongqi-archive-scans-$dataTag.zip" $dataTag $download
         $null = [IO.Directory]::CreateDirectory((Join-Path $payload 'scans'))
         Expand-ReleaseZip $scansZip $payload ''
         $files += @(Get-ChildItem -LiteralPath (Join-Path $payload 'scans') -File | ForEach-Object { "scans\$($_.Name)" })

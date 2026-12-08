@@ -27,6 +27,8 @@
 
 预构建发布包支持 **Windows x64** 与 **Linux x86_64（glibc）**。
 
+程序和语料独立版本化。`v0.2.1` 程序复用 `v0.2.0` 的全文库和可选扫描包，在线安装会从各自的 Release 下载。`latest` 优先读取 GitHub Release 网页的重定向，无需占用 REST API 限额。网页未返回有效版本时才查询 API。
+
 | 安装模式 | 包含内容 | 下载体积 | 适用场景 |
 |---|---|---:|---|
 | **默认极速版** | `redflag` 程序 + 3,005 篇离线全文库 | ~100 MB | 绝大多数用户：离线检索、读全文、AI MCP 查证（原刊链接自动走线上） |
@@ -53,11 +55,12 @@ irm https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.ps1
 Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.ps1' -OutFile install.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 # 带扫描件、固定版本或自定义目录
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WithScans -Version v0.2.0 -InstallDir 'D:\Tools\hongqi-archive'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WithScans -Version v0.2.1 -DataVersion v0.2.0 -InstallDir 'D:\Tools\hongqi-archive'
 ```
 
 - 默认安装路径：`%LOCALAPPDATA%\hongqi-archive`
-- 常用参数：`-Version TAG`、`-InstallDir PATH`、`-Repo OWNER/REPO`（也支持环境变量 `HONGQI_ARCHIVE_REPO`）、`-SkipMcpConfig`、`-NoSelfTest`
+- `-Version TAG` 选择程序版本，`-DataVersion TAG` 选择数据库和扫描包版本。数据版本参数优先于环境变量 `HONGQI_ARCHIVE_DATA_VERSION`，在线默认使用 `v0.2.0`。
+- 其他参数包括 `-InstallDir PATH`、`-Repo OWNER/REPO`（也支持环境变量 `HONGQI_ARCHIVE_REPO`）、`-SkipMcpConfig`、`-NoSelfTest`。
 
 </details>
 
@@ -78,11 +81,12 @@ curl -fsSL https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/inst
 curl -fsSLO https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.sh
 bash install.sh
 # 带扫描件、固定版本或自定义目录
-bash install.sh --with-scans --version v0.2.0 --dir "$HOME/tools/hongqi-archive"
+bash install.sh --with-scans --version v0.2.1 --data-version v0.2.0 --dir "$HOME/tools/hongqi-archive"
 ```
 
 - 默认安装路径：`~/.local/share/hongqi-archive`，且在目录可写、路径空闲时自动创建软链 `~/.local/bin/redflag`。
-- 常用参数：`--version TAG`、`--dir PATH`、`--repo OWNER/REPO`（也支持 `HONGQI_ARCHIVE_REPO`）、`--skip-mcp-config`、`--no-self-test`。
+- `--version TAG` 选择程序版本，`--data-version TAG` 选择数据库和扫描包版本。数据版本参数优先于环境变量 `HONGQI_ARCHIVE_DATA_VERSION`，在线默认使用 `v0.2.0`。
+- 其他参数包括 `--dir PATH`、`--repo OWNER/REPO`（也支持 `HONGQI_ARCHIVE_REPO`）、`--skip-mcp-config`、`--no-self-test`。
 - 二进制依赖与 GitHub Actions Ubuntu runner 兼容的 glibc；旧发行版或 ARM 等其他架构请参考下方[从源码构建](#开发者文档)。
 
 </details>
@@ -100,6 +104,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -LocalReleaseD
 # Linux
 bash install.sh --local-dir ./release --with-scans --skip-mcp-config
 ```
+
+离线模式支持混放不同版本的包。未通过参数或环境变量指定数据版本时，安装器依次查找与程序同版本的数据库、`v0.2.0` 数据库和目录中最新稳定版数据库。扫描包使用选中的数据库版本。
 
 > 便携用法：也可以直接将程序和 `redflag.sqlite3` 解压到同一目录运行，PDF 放在数据库同级的 `scans/` 目录，或通过环境变量 `REDFLAG_DATABASE` 指定数据库路径。
 
@@ -256,16 +262,16 @@ redflag search '苏联' --start-date 1964-01-01 --end-date 1964-12-31 --json
 <details>
 <summary><strong>1. 安装时提示 GitHub API rate limit exceeded（403 限流）怎么办？</strong></summary>
 
-共用代理或公司出口 IP 下匿名请求 `api.github.com` 容易触发每小时 60 次限流。直接显式指定版本号即可跳过 `latest` API 查询：
+若 GitHub 网页重定向失败且 REST API 提示限流，可显式指定程序版本以跳过 `latest` 解析，也可以改用本地离线包。
 
 ```powershell
 # Windows
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.ps1))) -Version v0.2.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.ps1))) -Version v0.2.1
 ```
 
 ```bash
 # Linux
-curl -fsSL https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.sh | bash -s -- --version v0.2.0
+curl -fsSL https://raw.githubusercontent.com/Oranger579/hongqi-archive/main/install.sh | bash -s -- --version v0.2.1
 ```
 
 </details>
@@ -348,13 +354,13 @@ python import_redflag.py redflag.sqlite3 --migrate-scans scan-migration.json
 
 ### 发版资产与工作流
 
-推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会在 Windows 与 Ubuntu 上编译并打包两个平台程序包及其 `.sha256`，创建 Draft Release。本地生成数据库包、扫描包及对应 `.sha256` 并上传核验后，再将 Draft Release 设为正式发布：
+推送 `v*` 标签后，[release.yml](.github/workflows/release.yml) 会编译并打包 Windows 和 Linux 程序及其 `.sha256`。数据基准版本由 [data-manifest.json](data-manifest.json) 指定。程序标签与数据基准一致时，工作流创建 Draft Release，待人工上传并核验数据库、扫描包及各自的 `.sha256` 后发布。下例打包 `v0.2.0` 的数据资产。
 
 ```sh
 python scripts/package_release.py --tag v0.2.0 --output dist/v0.2.0 --data
 ```
 
-默认在线安装要求对应 Release 同时具备平台程序包与数据库包及其 `.sha256`。
+程序标签与数据基准不同时，工作流核实数据 Release 已正式发布，且有两份 ZIP 和各自的 `.sha256`，随后直接发布程序包。
 
 </details>
 
