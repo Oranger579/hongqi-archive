@@ -1,0 +1,18 @@
+name: 功能建议
+description: 提出新功能、检索能力增强或安装体验改进建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      placeholder: 你希望解决什么问题？例如：某类检索筛选、新的 MCP 客户端适配、导出格式等
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      placeholder: 你期望的交互方式、参数设计或行为
+    validations:
+      required: true

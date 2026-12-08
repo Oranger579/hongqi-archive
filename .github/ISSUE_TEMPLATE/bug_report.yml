@@ -1,0 +1,47 @@
+name: Bug 反馈
+description: 报告程序崩溃、安装器异常、检索错误或 MCP 接入问题
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Windows (PowerShell 5.1)
+        - Windows (PowerShell 7+)
+        - Linux x86_64
+        - 其他（请在下文说明）
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 使用模式
+      options:
+        - 一键安装器（install.ps1 / install.sh / install.cmd）
+        - MCP Server（Antigravity / Codex / Claude / Cursor）
+        - 终端界面（TUI）
+        - 命令行（CLI）
+        - 源码构建 / import_redflag.py
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      placeholder: 例如 v0.2.0（可运行 redflag --version 查看）
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: 请说明执行了什么命令或查询、预期行为与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错输出（如有）
+      render: shell
+      placeholder: 请注意去除本机隐私路径或敏感凭证

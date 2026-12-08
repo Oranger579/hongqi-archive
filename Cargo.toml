@@ -3,9 +3,11 @@ name = "redflag"
 version = "0.2.0"
 edition = "2024"
 license = "MIT"
+readme = "README.md"
 repository = "https://github.com/Oranger579/hongqi-archive"
-homepage = "https://github.com/Oranger579/hongqi-archive"
 description = "离线检索和阅读《红旗》（1958–1976 年）"
+keywords = ["mcp", "tui", "cli", "sqlite", "archive"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 base64 = "0.22"

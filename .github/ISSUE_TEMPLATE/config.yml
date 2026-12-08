@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 下载最新版本（Releases）
+    url: https://github.com/Oranger579/hongqi-archive/releases
+    about: 获取 Windows / Linux 预构建程序、离线全文库与原刊扫描包
+  - name: 上游史料仓库（banned-historical-archives2）
+    url: https://github.com/banned-historical-archives/banned-historical-archives2
+    about: 如涉及上游原始 OCR 文本或扫描件缺失，可同步参考上游仓库

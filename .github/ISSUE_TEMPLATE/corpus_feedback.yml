@@ -1,0 +1,29 @@
+name: 史料校勘与检索边界反馈
+description: 反馈卷期映射、印刷页码、扫描页定位或特定检索词召回问题
+labels: ["corpus"]
+body:
+  - type: input
+    id: article_ref
+    attributes:
+      label: 涉及的卷期或文章 ID
+      placeholder: 例如：1964年第17-18期 / article_id
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: 问题类型
+      options:
+        - 印刷页码 / 扫描页序定位偏差
+        - 卷期名称或合刊期号解析异常
+        - 检索词召回 / 排序边界问题
+        - 上游文本识别错误记录
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 详细说明与核对依据
+      placeholder: 请描述实际展示与原刊扫描件的差异，或给出复现用的检索条件
+    validations:
+      required: true
