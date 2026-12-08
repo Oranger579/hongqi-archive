@@ -123,16 +123,41 @@ jobs:
 
           raw="https://raw.githubusercontent.com/$GH_REPO/$RELEASE_TAG"
           notes=$(mktemp)
+          trap 'rm -f -- "$notes"' EXIT
           {
-            printf 'Program release: %s\n\nReuses the database and optional scans from data release [%s](https://github.com/%s/releases/tag/%s).\n\n' \
-              "$RELEASE_TAG" "$data_tag" "$GH_REPO" "$data_tag"
-            printf '### Windows\n\n```powershell\n'
-            printf '& ([scriptblock]::Create((irm %s/install.ps1))) -Version %s -DataVersion %s\n' \
+            printf '## 《红旗》离线档案库 `hongqi-archive %s`\n\n' "$RELEASE_TAG"
+            printf '本版本为程序更新，自动复用数据基准 [**`%s`**](https://github.com/%s/releases/tag/%s) 的离线全文库（3,005 篇文章）与可选原刊扫描 PDF（288 份）。\n\n' \
+              "$data_tag" "$GH_REPO" "$data_tag"
+            printf '### 一键安装\n\n'
+            printf '#### Windows（PowerShell 5.1 / 7+）\n\n```powershell\n'
+            printf '# 默认极速版（程序 + 离线全文库，约 100 MB）\n'
+            printf '& ([scriptblock]::Create((irm %s/install.ps1))) -Version %s -DataVersion %s\n\n' \
               "$raw" "$RELEASE_TAG" "$data_tag"
-            printf '```\n\n### Linux\n\n```bash\n'
-            printf 'curl -fsSL %s/install.sh | bash -s -- --version %s --data-version %s\n' \
+            printf '# 完整扫描版（额外下载 288 份中文名原刊 PDF，约 662 MB）\n'
+            printf '& ([scriptblock]::Create((irm %s/install.ps1))) -Version %s -DataVersion %s -WithScans\n' \
               "$raw" "$RELEASE_TAG" "$data_tag"
             printf '```\n'
+            printf '*(也可直接下载下方 `%s`，解压后双击 `install.cmd`。)*\n\n' "$windows"
+            printf '#### Linux（`x86_64`）\n\n```bash\n'
+            printf '# 默认极速版（约 100 MB）\n'
+            printf 'curl -fsSL %s/install.sh | bash -s -- --version %s --data-version %s\n\n' \
+              "$raw" "$RELEASE_TAG" "$data_tag"
+            printf '# 完整扫描版（含 288 份原刊 PDF）\n'
+            printf 'curl -fsSL %s/install.sh | bash -s -- --version %s --data-version %s --with-scans\n' \
+              "$raw" "$RELEASE_TAG" "$data_tag"
+            printf '```\n\n'
+            printf '### 发布资产说明\n\n每个压缩包均提供同名 `.sha256` 校验文件：\n\n'
+            printf '| 资产文件 | 来源 Release | 用途 |\n|---|---|---|\n'
+            printf '| `%s` | **本版本 (`%s`)** | Windows x64 程序（`redflag.exe`）+ 安装脚本与文档 |\n' \
+              "$windows" "$RELEASE_TAG"
+            printf '| `%s` | **本版本 (`%s`)** | Linux x86_64 程序（`redflag`）+ 安装脚本与文档 |\n' \
+              "$linux" "$RELEASE_TAG"
+            printf '| `hongqi-archive-db-%s.zip` | 复用 [`%s`](https://github.com/%s/releases/tag/%s) | 预构建 SQLite 离线全文库（必需） |\n' \
+              "$data_tag" "$data_tag" "$GH_REPO" "$data_tag"
+            printf '| `hongqi-archive-scans-%s.zip` | 复用 [`%s`](https://github.com/%s/releases/tag/%s) | 全部 288 份中文卷期名原刊扫描 PDF（可选） |\n\n' \
+              "$data_tag" "$data_tag" "$GH_REPO" "$data_tag"
+            printf '详见 [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)。\n' \
+              "$GH_REPO" "$RELEASE_TAG"
           } > "$notes"
 
           if existing_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
